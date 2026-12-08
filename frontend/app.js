@@ -1,5 +1,10 @@
 const API_BASE = "../api";
 
+function dashboardHeaders() {
+  const token = document.getElementById("experiment-token")?.value.trim();
+  return token ? { Authorization: "Bearer " + token } : {};
+}
+
 const TRANSLATIONS = {
   en: {
     "lang.toggle": "English / 中文",
@@ -26,7 +31,7 @@ const TRANSLATIONS = {
     "search.actions.reset": "Reset",
     "migration.title": "Migration Batch Runner",
     "migration.description":
-      "Select downloaded papers with code, export a migration plan, then run migration and tuning as two separate steps.",
+      "Select papers with code and export a plan for the command-line workflow.",
     "migration.selection.title": "Select Papers",
     "migration.selection.description":
       "Only papers with a PDF (saved or link) and repository are listed here.",
@@ -34,7 +39,7 @@ const TRANSLATIONS = {
     "migration.actions.start": "Start Migration",
     "migration.actions.export": "Export Plan",
     "migration.helper":
-      "The exported JSON includes repository + model metadata and can be passed to <code>python claude_client.py</code>.",
+      "The exported JSON includes repository + model metadata and can be passed to <code>python -m agents --paper migration_plan.json --model MODEL</code>.",
     "tuning.actions.stage_label": "Step 2: Tuning",
     "tuning.actions.start": "Start Tuning",
     "tuning.helper":
@@ -160,7 +165,7 @@ const TRANSLATIONS = {
     "migration.actions.start": "启动迁移",
     "migration.actions.export": "导出迁移计划",
     "migration.helper":
-      "导出的 JSON 包含仓库与模型信息，可直接交由 <code>python claude_client.py</code> 执行。",
+      "导出的 JSON 包含仓库与模型信息，可直接交由 <code>python -m agents --paper migration_plan.json --model MODEL</code> 执行。",
     "tuning.actions.stage_label": "步骤 2：调参",
     "tuning.actions.start": "启动调参",
     "tuning.helper": "迁移结束后再执行，复用同一批论文进行超参搜索。",
@@ -298,6 +303,7 @@ function toggleLanguage() {
 
 async function fetchJSON(path, options = {}) {
   const requestOptions = { ...options };
+  requestOptions.headers = { ...dashboardHeaders(), ...options.headers };
   if (requestOptions.body && typeof requestOptions.body !== "string") {
     requestOptions.body = JSON.stringify(requestOptions.body);
     requestOptions.headers = {
@@ -312,6 +318,64 @@ async function fetchJSON(path, options = {}) {
   }
   return response.status === 204 ? null : await response.json();
 }
+
+async function downloadExperiment(runId, name) {
+  const response = await fetch(
+    API_BASE + "/runs/" + encodeURIComponent(runId) + "/artifacts/" + encodeURIComponent(name),
+    { headers: dashboardHeaders() },
+  );
+  if (!response.ok) throw new Error("HTTP " + response.status);
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function loadExperiments() {
+  const grid = document.getElementById("experiment-grid");
+  const status = document.getElementById("experiment-status");
+  try {
+    const records = (await fetchJSON("/runs")).items;
+    grid.replaceChildren();
+    status.textContent = records.length ? "" : "暂无实验记录 / No experiment records";
+    for (const record of records) {
+      const article = document.createElement("article");
+      article.className = "card";
+      const title = document.createElement("h3");
+      title.textContent = record.model + " · " + record.status;
+      const detail = document.createElement("p");
+      detail.textContent = (record.paper_title || record.task) + " · " + record.run_id;
+      article.append(title, detail);
+      for (const name of record.artifacts) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn btn--ghost";
+        button.textContent = name;
+        button.addEventListener("click", () => {
+          downloadExperiment(record.run_id, name).catch((err) => {
+            status.textContent = "下载失败 / Download failed: " + err.message;
+          });
+        });
+        article.appendChild(button);
+      }
+      grid.appendChild(article);
+    }
+  } catch (err) {
+    status.textContent = "无法读取实验 / Could not read experiments: " + err.message;
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  document.getElementById("refresh-experiments")?.addEventListener("click", () => {
+    loadExperiments();
+    if (document.getElementById("experiment-token").value) loadDashboard();
+  });
+  if (document.getElementById("experiment-grid")) loadExperiments();
+});
 
 function setButtonLoading(button, isLoading, loadingText = t("alerts.loading")) {
   if (!button) return;

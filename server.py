@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+from hmac import compare_digest
 from pathlib import Path
 from typing import Dict, List
 
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
@@ -15,7 +17,8 @@ from agents import AppPaths, setup_logger
 from agents.core.jobs import JobManager
 from agents.core.orchestrator import AgentOrchestrator
 from agents.migration import MigrationCatalog, create_migration_stage_callback
-from agents.modern_runtime import LEGACY_RUNTIME_MESSAGE
+from agents.modern_runtime import LEGACY_RUNTIME_MESSAGE, read_object
+from agents.run_results import outputs, redact, summaries
 
 
 class LiteratureRequest(BaseModel):
@@ -42,26 +45,26 @@ migration_catalog = MigrationCatalog(
     root=paths.root,
 )
 stage_callback = create_migration_stage_callback(migration_catalog)
-orchestrator = AgentOrchestrator(
-    paths=paths,
-    logger=logger,
-    stage_callback=stage_callback,
-)
+orchestrator = None
 job_manager = JobManager()
 
 STAGE_LOG_PATH = paths.stage_log
 ARTICLE_CATALOG_PATH = paths.article_catalog
 MIGRATION_RESULTS_PATH = paths.run_dir / "migration_results.json"
 FRONTEND_DIR = paths.root / "frontend"
+RUN_OUTPUT_DIR = Path(os.getenv("AGENTCITY_OUTPUT_DIR", str(paths.data_dir / "candidates"))).resolve()
 
 app = FastAPI(title="LibCity Agent API", version="0.1.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+
+@app.middleware("http")
+async def protect_api(request: Request, call_next):
+    token = os.getenv("AGENTCITY_WEB_TOKEN")
+    if token and request.url.path.startswith("/api/") and request.url.path != "/api/health":
+        supplied = request.headers.get("authorization", "")
+        if not compare_digest(supplied.encode(), f"Bearer {token}".encode()):
+            return JSONResponse({"detail": "Invalid dashboard access token."}, status_code=401)
+    return await call_next(request)
 
 if FRONTEND_DIR.exists():
     app.mount("/frontend", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
@@ -199,6 +202,28 @@ async def list_jobs():
     return {"items": jobs}
 
 
+@app.get("/api/runs")
+def list_candidate_runs():
+    return {"items": summaries(RUN_OUTPUT_DIR)}
+
+
+@app.get("/api/runs/{run_id}/artifacts/{name}")
+def candidate_artifact(run_id: str, name: str):
+    home = RUN_OUTPUT_DIR / run_id
+    if (not re.fullmatch(r"[0-9a-f]{32}", run_id) or not home.resolve().is_relative_to(RUN_OUTPUT_DIR)
+            or not (home / "run.json").is_file()):
+        raise HTTPException(404, "Run not found")
+    artifact = outputs(home, read_object(home / "run.json")).get(name)
+    if artifact is None:
+        raise HTTPException(404, "Artifact not found")
+    if name.endswith(".log"):
+        return PlainTextResponse(
+            redact(artifact.read_text(encoding="utf-8", errors="replace")),
+            headers={"content-disposition": f'attachment; filename="{name}"'},
+        )
+    return FileResponse(artifact, filename=name)
+
+
 @app.post("/api/literature/run")
 async def enqueue_literature_job(request: LiteratureRequest):
     keywords = [word.strip() for word in request.keywords if word.strip()]
@@ -210,6 +235,9 @@ async def enqueue_literature_job(request: LiteratureRequest):
     conferences = [word.strip() for word in request.conferences if word.strip()]
 
     async def runner():
+        global orchestrator
+        if orchestrator is None:
+            orchestrator = AgentOrchestrator(paths=paths, logger=logger, stage_callback=stage_callback)
         await orchestrator.run_literature(
             search_terms=keywords,
             year_filter=year_mode,

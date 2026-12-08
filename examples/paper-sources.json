@@ -1,0 +1,26 @@
+{
+  "initial_days": 31,
+  "overlap_days": 3,
+  "dataset": "METR_LA",
+  "sources": [
+    {
+      "name": "transportation-research-c",
+      "type": "crossref",
+      "container_title": "Transportation Research Part C: Emerging Technologies",
+      "filters": ["type:journal-article", "issn:0968-090X"],
+      "query": "traffic speed forecasting"
+    },
+    {
+      "name": "kdd-proceedings",
+      "type": "crossref",
+      "container_title": "ACM SIGKDD Conference on Knowledge Discovery and Data Mining",
+      "filters": ["type:proceedings-article"],
+      "query": "traffic forecasting"
+    },
+    {
+      "name": "arxiv-traffic",
+      "type": "arxiv",
+      "query": "all:\"traffic forecasting\" OR all:\"traffic prediction\""
+    }
+  ]
+}

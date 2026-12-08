@@ -12,7 +12,7 @@ import subprocess
 import sys
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -313,10 +313,44 @@ def evaluate(args, settings: LibCitySettings, report: RunRecord) -> None:
     report.save()
 
 
+def maintenance_command(argv: list[str]) -> int:
+    command, *options = argv
+    parser = argparse.ArgumentParser(prog=f"python -m agents {command}")
+    if command == "discover":
+        from agents.literature.discovery import discover
+
+        parser.add_argument("--sources", type=Path, required=True)
+        parser.add_argument("--state", type=Path, required=True)
+        parser.add_argument("--through", type=date.fromisoformat, help="End date when backfilling a historical interval")
+        args = parser.parse_args(options)
+        with run_lock(args.state.parent):
+            state, errors = discover(read_object(args.sources), args.state, through=args.through)
+        result = {"papers": len(state["papers"]), "sources_failed": errors}
+    else:
+        from agents.monthly import run_monthly
+
+        add_candidate_arguments(parser)
+        parser.add_argument("--sources", type=Path, required=True)
+        parser.add_argument("--limit", type=int, default=1, help="Maximum candidates per scheduled run")
+        parser.add_argument("--summary", type=Path, help="Write a summary for the independent publisher")
+        args = parser.parse_args(options)
+        check_candidate_arguments(parser, args, needs_paper=False)
+        if not args.llm_model or args.limit < 1 or args.local_python or args.validate_run:
+            parser.error("Monthly research needs an LLM, a positive limit, and Docker when validation is enabled.")
+        result = run_monthly(args, execute, run_lock)
+        if args.summary:
+            args.summary.parent.mkdir(parents=True, exist_ok=True)
+            write_object(args.summary, result)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return int(bool(result.get("sources_failed")))
+
+
 def main(argv: list[str] | None = None) -> int:
     load_dotenv(AGENTCITY_ROOT / ".env")
     argv = sys.argv[1:] if argv is None else argv
     try:
+        if argv and argv[0] in {"discover", "monthly"}:
+            return maintenance_command(argv)
         execute(arguments(argv))
     except KeyboardInterrupt:
         return 130

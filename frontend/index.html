@@ -107,7 +107,7 @@
         <div class="panel__header">
           <h2 data-i18n="migration.title">模型迁移批处理 / Migration Batch Runner</h2>
           <p data-i18n="migration.description">
-            在下载的论文中勾选目标，导出迁移计划，先运行迁移再单独触发调参；Select saved papers with code, run migration first, then launch tuning separately.
+            选择论文并导出计划，由命令行执行迁移与评估。Select papers and export a plan for the command-line workflow.
           </p>
         </div>
         <div class="migration-controls">
@@ -119,25 +119,11 @@
             <div id="migration-selection" class="selection-list"></div>
           </div>
           <div class="action-block">
-            <h4 data-i18n="migration.actions.stage_label">步骤 1：迁移 / Step 1: Migration</h4>
-            <button type="button" class="btn" id="start-migration" data-i18n="migration.actions.start">
-              启动迁移 / Start Migration
-            </button>
             <button type="button" class="btn" id="export-plan" data-i18n="migration.actions.export">
               导出迁移计划 / Export Plan
             </button>
             <p class="helper-text" data-i18n="migration.helper" data-i18n-html="true">
-              生成的 JSON 包含仓库与模型，可直接交由管线执行；Generated JSON is ready for
-              <code>python claude_client.py</code>
-            </p>
-          </div>
-          <div class="action-block">
-            <h4 data-i18n="tuning.actions.stage_label">步骤 2：调参 / Step 2: Tuning</h4>
-            <button type="button" class="btn" id="start-tuning" data-i18n="tuning.actions.start">
-              启动调参 / Start Tuning
-            </button>
-            <p class="helper-text" data-i18n="tuning.helper">
-              迁移结束后再运行此步骤，复用所选论文进行超参搜索。Run this after migration to tune hyperparameters.
+              使用 <code>python -m agents --paper migration_plan.json --model MODEL</code> 运行。
             </p>
           </div>
         </div>
@@ -152,6 +138,20 @@
           </p>
         </div>
         <div id="job-grid" class="grid"></div>
+      </section>
+
+      <section class="panel" id="experiment-panel">
+        <div class="panel__header">
+          <h2>实验结果 / Experiment results</h2>
+        </div>
+        <div class="search-actions">
+          <label>访问令牌（仅配置后需要）
+            <input id="experiment-token" type="password" autocomplete="off">
+          </label>
+          <button type="button" class="btn" id="refresh-experiments">刷新 / Refresh</button>
+        </div>
+        <p id="experiment-status" role="status"></p>
+        <div id="experiment-grid" class="grid"></div>
       </section>
 
       <section class="panel" id="stage-panel">
