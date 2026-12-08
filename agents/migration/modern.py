@@ -7,8 +7,6 @@ import os
 from pathlib import Path
 from textwrap import dedent
 
-from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, ResultMessage
-
 from agents.modern_runtime import git, read_object
 
 
@@ -64,6 +62,8 @@ def restrict_tools(candidate: Path, source: Path, pdf: Path | None):
 async def adapt_candidate(
     candidate: Path, source: Path, paper: dict, *, model: str, task: str, config: Path, pdf: Path | None,
 ) -> None:
+    from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, ResultMessage
+
     metadata = {
         key: paper[key]
         for key in ("title", "year", "conference", "venue", "datasets", "metrics", "notes")

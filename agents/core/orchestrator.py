@@ -3,8 +3,6 @@ from __future__ import annotations
 import asyncio
 from typing import Callable, Dict, Iterable, List
 
-from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
-
 from agents.literature.workflow import get_literature_workflow
 from agents.modern_runtime import LEGACY_RUNTIME_MESSAGE
 
@@ -20,6 +18,8 @@ class AgentOrchestrator:
     """Coordinates workflow execution for CLI runs and the API server."""
 
     def __init__(self, *, paths: AppPaths, logger, stage_callback=None) -> None:
+        from claude_agent_sdk import ClaudeAgentOptions
+
         self.paths = paths
         self.logger = logger
         self._stage_callback = stage_callback
@@ -42,6 +42,8 @@ class AgentOrchestrator:
         preserve_stage_log: bool = False,
         stage_notes: Dict[str, str] | None = None,
     ) -> None:
+        from claude_agent_sdk import ClaudeSDKClient
+
         workflows = self._materialize_workflows(workflow_names)
         if not workflows:
             raise ValueError("No workflows resolved for execution.")

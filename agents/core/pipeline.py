@@ -4,16 +4,6 @@ import inspect
 import json
 from typing import Awaitable, Callable, List, Optional, Union
 
-from claude_agent_sdk import (
-    AgentDefinition as SDKAgentDefinition,
-    ClaudeAgentOptions,
-    ClaudeSDKClient,
-    ResultMessage,
-    TextBlock,
-    ToolUseBlock,
-    create_sdk_mcp_server,
-)
-
 from agents.modern_runtime import LEGACY_RUNTIME_MESSAGE
 
 from .storage import StageStorage
@@ -111,6 +101,14 @@ class AgentPipeline:
     async def _run_multi_agent_stage(
         self, stage: MultiAgentStage, workflow_name: str
     ) -> None:
+        from claude_agent_sdk import (
+            AgentDefinition as SDKAgentDefinition,
+            ClaudeAgentOptions,
+            ClaudeSDKClient,
+            ResultMessage,
+            create_sdk_mcp_server,
+        )
+
         """Execute a multi-agent stage with lead agent + subagents."""
         self.logger.info(
             "Starting multi-agent stage: %s (%s)", stage.title, workflow_name
@@ -226,6 +224,8 @@ class AgentPipeline:
             await result
 
     def _serialize_message(self, message) -> List[dict]:
+        from claude_agent_sdk import ResultMessage, TextBlock, ToolUseBlock
+
         records = []
         role = "assistant"
         if isinstance(message, ResultMessage):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,7 +47,7 @@ def git(*args: str, cwd: Path, timeout: int = 120) -> bytes:
     # are fetched without GitHub write credentials, hooks, or submodules.
     env = {
         key: value for key, value in os.environ.items()
-        if not key.upper().startswith(("GIT_", "GH_", "GITHUB_"))
+        if not key.upper().startswith(("GIT_", "GH_", "GITHUB_", "AGENTCITY_GITHUB_", "AGENTCITY_LLM_", "ANTHROPIC_"))
     }
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
     result = subprocess.run(
@@ -88,7 +89,7 @@ def read_object(path: Path) -> dict:
 def write_object(path: Path, value: dict) -> None:
     temporary = path.with_suffix(".tmp")
     temporary.write_text(
-        json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8",
+        json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8", newline="\n",
     )
     temporary.replace(path)
 
@@ -99,29 +100,67 @@ def _metric_number(value: object) -> bool:
 
 @dataclass(frozen=True)
 class ValidationEnvironment:
-    """Run candidate code with no host secrets, host Git configuration, or network."""
+    """Run a stage in Docker, or with an explicitly selected local interpreter."""
 
-    image: str
+    image: str | None
     work: Path
     candidate: Path
     settings: LibCitySettings
     run_id: str
     gpu_device: str | None
+    local_python: Path | None = None
 
     def run(
         self, stage: str, *, model: str, task: str, config: Path,
-        space: dict | None = None, max_trials: int = 10,
+        space: dict | None = None, max_trials: int = 10, device: str | None = None,
+        benchmark_epochs: int | None = None,
     ) -> dict:
         if self.settings.data_dir is None:
             raise ValueError("Validation needs a read-only dataset directory.")
-        self.work.mkdir(exist_ok=True)
+        self.work.mkdir(parents=True, exist_ok=True)
         request_path = self.work / f"{stage}-request.json"
         result_path = self.work / f"{stage}.json"
-        write_object(request_path, {
+        request = {
             "stage": stage, "model": model, "task": task,
             "config": config.relative_to(self.candidate).as_posix(),
-            "space": space, "max_trials": max_trials,
-        })
+            "space": space, "max_trials": max_trials, "device": device,
+            "benchmark_epochs": benchmark_epochs,
+        }
+        if self.local_python:
+            request.update(candidate=str(self.candidate), work=str(self.work), data_dir=str(self.settings.data_dir))
+        write_object(request_path, request)
+        log_path = self.work / f"{stage}.log"
+        if self.local_python:
+            self._run_local(request_path, result_path, log_path)
+        else:
+            self._run_docker(stage, request_path, result_path, log_path)
+        return self._read_result(stage, model, task, result_path)
+
+    def _run_local(self, request: Path, result: Path, log_path: Path) -> None:
+        home = self.work / "home"
+        home.mkdir(exist_ok=True)
+        # The candidate is reviewed before this mode is chosen. Do not inherit
+        # API keys, GitHub credentials, or the interactive user's profile paths.
+        env = {
+            key: value for key, value in os.environ.items()
+            if key.upper() in {"PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "LD_LIBRARY_PATH", "CUDA_PATH"}
+        }
+        env.update({key: str(home) for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP")})
+        env.update(USERNAME="agentcity", LOGNAME="agentcity", TORCHINDUCTOR_CACHE_DIR=str(home / "torch-cache"))
+        exe = str(self.local_python)
+        worker = Path(__file__).with_name("experiment_worker.py")
+        with log_path.open("w", encoding="utf-8") as log:
+            result_process = subprocess.run(
+                [exe, "-I", "-B", str(worker), str(request), str(result)],
+                cwd=self.candidate, env=env, stdout=log, stderr=subprocess.STDOUT,
+                timeout=self.settings.timeout,
+            )
+        if result_process.returncode:
+            raise RuntimeError(f"Local validation exited with {result_process.returncode}; see {log_path}")
+
+    def _run_docker(self, stage: str, request_path: Path, result_path: Path, log_path: Path) -> None:
+        if not self.image or not shutil.which("docker"):
+            raise RuntimeError("Docker validation needs Docker and a local image.")
         name = f"agentcity-{self.run_id}-{stage}"
         command = [
             "docker", "run", "--rm", "--name", name, "--pull", "never", "--network", "none",
@@ -143,7 +182,6 @@ class ValidationEnvironment:
             self.image, "-I", "-B", "/worker.py",
             f"/work/{request_path.name}", f"/work/{result_path.name}",
         ])
-        log_path = self.work / f"{stage}.log"
         try:
             with log_path.open("w", encoding="utf-8") as log:
                 subprocess.run(
@@ -164,6 +202,7 @@ class ValidationEnvironment:
         except subprocess.CalledProcessError as exc:
             raise RuntimeError(f"{stage} exited with {exc.returncode}; see {log_path}") from exc
 
+    def _read_result(self, stage: str, model: str, task: str, result_path: Path) -> dict:
         if not result_path.is_file() or not result_path.resolve().is_relative_to(self.work):
             raise ValueError(f"{stage} did not write its structured result.")
         result = read_object(result_path)
@@ -192,9 +231,14 @@ class ValidationEnvironment:
         if not isinstance(artifacts, dict) or not required.issubset(artifacts):
             raise ValueError(f"{stage} is missing required LibCity artifacts.")
         for key, raw_path in artifacts.items():
-            if not isinstance(raw_path, str) or not raw_path.startswith("/work/"):
+            if not isinstance(raw_path, str):
                 raise ValueError(f"Unexpected artifact path: {key}")
-            artifact = (self.work / raw_path.removeprefix("/work/")).resolve()
+            if self.local_python:
+                artifact = Path(raw_path).resolve()
+            elif raw_path.startswith("/work/"):
+                artifact = (self.work / raw_path.removeprefix("/work/")).resolve()
+            else:
+                raise ValueError(f"Unexpected artifact path: {key}")
             if not artifact.is_relative_to(self.work) or not artifact.is_file() or not artifact.stat().st_size:
                 raise ValueError(f"Missing, empty, or out-of-scope artifact: {key}")
             artifacts[key] = str(artifact)

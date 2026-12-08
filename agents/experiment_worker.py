@@ -8,7 +8,8 @@ from pathlib import Path
 
 
 def run(request: dict) -> dict:
-    candidate = Path("/candidate")
+    candidate = Path(request.get("candidate", "/candidate")).resolve()
+    work = Path(request.get("work", "/work"))
     config = (candidate / request["config"]).resolve()
     if not config.is_relative_to(candidate):
         raise ValueError("Config escapes the candidate checkout.")
@@ -20,10 +21,14 @@ def run(request: dict) -> dict:
     stage, model, task = (request[key] for key in ("stage", "model", "task"))
     result = {"stage": stage, "model": model, "task": task}
     overrides = {
-        "data": {"data_dir": "/data", "cache_dir": "/work/cache"},
-        "runtime": {"output_dir": "/work/experiments", "exp_id": stage, "tensorboard": False},
+        "data": {"data_dir": request.get("data_dir", "/data"), "cache_dir": str(work / "cache")},
+        "runtime": {"output_dir": str(work / "experiments"), "exp_id": stage, "tensorboard": False},
         "evaluation": {"save_predictions": False},
     }
+    if request.get("device"):
+        overrides["runtime"]["device"] = request["device"]
+    if request.get("benchmark_epochs"):
+        overrides["training"] = {"epochs": request["benchmark_epochs"]}
     if stage == "smoke":
         overrides["training"] = {"epochs": 1}
     resolved = load_config(config, overrides)
@@ -34,6 +39,7 @@ def run(request: dict) -> dict:
         if not callable(resolve(spec.factory)):
             raise TypeError("The LibCity factory is not callable.")
         result["factory"] = spec.factory
+        result["supports_short_training"] = spec.kind == "neural" and spec.supports_validation
         return result
 
     from libcity.pipeline.experiment import run_experiment
@@ -47,7 +53,8 @@ def run(request: dict) -> dict:
 
         experiment = run_search(config=resolved, space=request["space"], max_trials=request["max_trials"])
     elif stage == "benchmark":
-        experiment = run_experiment("train", config=resolved)
+        mode = "evaluate" if spec.kind == "direct" else "train"
+        experiment = run_experiment(mode, config=resolved)
     else:
         raise ValueError(f"Unsupported experiment stage: {stage}")
     result.update(

@@ -1,0 +1,12 @@
+{
+  "title": "Are Transformers Effective for Time Series Forecasting?",
+  "arxiv_id": "2205.13504",
+  "paper_url": "https://arxiv.org/abs/2205.13504",
+  "model_name": "DLinear",
+  "task": "traffic_state_pred",
+  "dataset": "METR_LA",
+  "repo_url": "https://github.com/cure-lab/LTSF-Linear.git",
+  "repo_commit": "0c113668a3b88c4c4ee586b8c5ec3e539c4de5a6",
+  "source_files": ["models/DLinear.py", "README.md"],
+  "notes": "Use the shared multivariate DLinear decomposition. METR_LA is a LibCity integration experiment, not a reproduction of the original paper dataset and settings."
+}
