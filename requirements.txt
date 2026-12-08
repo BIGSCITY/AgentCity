@@ -5,6 +5,3 @@ pydantic==2.12.5
 python-dotenv==1.2.1
 requests==2.32.5
 uvicorn==0.40.0
-
-# Legacy batch runner dependency, until the entry points are retired.
-pandas==2.2.3

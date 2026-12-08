@@ -8,13 +8,14 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
 from agents import AppPaths, setup_logger
 from agents.core.jobs import JobManager
 from agents.core.orchestrator import AgentOrchestrator
 from agents.migration import MigrationCatalog, create_migration_stage_callback
-from agents.migration.utils import build_paper_signature
+from agents.modern_runtime import LEGACY_RUNTIME_MESSAGE
 
 
 class LiteratureRequest(BaseModel):
@@ -32,6 +33,7 @@ class TuningRequest(BaseModel):
 
 
 paths = AppPaths()
+load_dotenv(paths.root / ".env")
 paths.ensure()
 logger = setup_logger(paths.log_file)
 migration_catalog = MigrationCatalog(
@@ -64,7 +66,7 @@ app.add_middleware(
 if FRONTEND_DIR.exists():
     app.mount("/frontend", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
 app.mount("/documentation", StaticFiles(directory=paths.documentation_dir), name="documentation")
-app.mount("/data", StaticFiles(directory=paths.data_dir), name="data")
+app.mount("/data/articles", StaticFiles(directory=paths.article_dir), name="articles")
 
 
 def _read_json(path: Path, default):
@@ -122,29 +124,6 @@ def _sanitize_stage_payload(payload: Dict[str, object]) -> Dict[str, object]:
         item["prompt"] = _truncate_text(item.get("prompt"), 2000)
         sanitized.append(item)
     return {"stages": sanitized[-200:]}
-
-
-def _article_index() -> Dict[str, Dict[str, object]]:
-    index: Dict[str, Dict[str, object]] = {}
-    for entry in _load_articles():
-        signature = build_paper_signature(entry)
-        index[signature] = entry
-    return index
-
-
-def _resolve_selected_papers(paper_ids: List[str]) -> List[Dict[str, object]]:
-    ids = [pid for pid in paper_ids if pid]
-    if not ids:
-        raise HTTPException(status_code=400, detail="paper_ids are required")
-
-    index = _article_index()
-    missing = [pid for pid in ids if pid not in index]
-    if missing:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Unknown paper IDs: {', '.join(missing)}",
-        )
-    return [index[pid] for pid in ids]
 
 
 def _normalize_year_mode(value: str | None) -> str:
@@ -251,46 +230,9 @@ async def enqueue_literature_job(request: LiteratureRequest):
 
 @app.post("/api/tuning/run")
 async def enqueue_tuning_job(request: TuningRequest):
-    paper_ids = [pid for pid in request.paper_ids if pid]
-    selected = _resolve_selected_papers(paper_ids)
+    raise HTTPException(status_code=409, detail=LEGACY_RUNTIME_MESSAGE)
 
-    async def runner():
-        await orchestrator.run_tuning_sequence(selected)
-
-    primary = selected[0]
-    label_suffix = primary.get("title") or "Tuning"
-    if len(selected) > 1:
-        label_suffix = f"{label_suffix} +{len(selected) - 1}"
-    job = await job_manager.enqueue(
-        label=f"Tuning: {label_suffix}",
-        coro_factory=runner,
-        metadata={
-            "paper_title": primary.get("title"),
-            "model_name": primary.get("model_name"),
-            "paper_ids": paper_ids,
-        },
-    )
-    return {"items": [job]}
 
 @app.post("/api/migration/run")
 async def enqueue_migration_job(request: MigrationRequest):
-    paper_ids = [pid for pid in request.paper_ids if pid]
-    selected = _resolve_selected_papers(paper_ids)
-
-    async def runner():
-        await orchestrator.run_migration_sequence(selected)
-
-    primary = selected[0]
-    label_suffix = primary.get("title") or "Migration"
-    if len(selected) > 1:
-        label_suffix = f"{label_suffix} +{len(selected) - 1}"
-    job = await job_manager.enqueue(
-        label=f"Migration: {label_suffix}",
-        coro_factory=runner,
-        metadata={
-            "paper_title": primary.get("title"),
-            "model_name": primary.get("model_name"),
-            "paper_ids": paper_ids,
-        },
-    )
-    return {"items": [job]}
+    raise HTTPException(status_code=409, detail=LEGACY_RUNTIME_MESSAGE)

@@ -10,6 +10,12 @@ Usage:
     python batch_runner.py --catalog data/articles/catalog.json --concurrency 3
 """
 
+if __name__ == "__main__":
+    from agents.modern_runtime import LEGACY_RUNTIME_MESSAGE
+
+    raise SystemExit(LEGACY_RUNTIME_MESSAGE)
+
+
 import argparse
 import asyncio
 import json
@@ -809,7 +815,3 @@ def main():
 
     runner = BatchRunner(config)
     runner.run()
-
-
-if __name__ == "__main__":
-    main()

@@ -21,7 +21,7 @@ class AppPaths:
     """Centralizes important repository paths for the agent."""
 
     root: Path = Path(__file__).resolve().parents[2]
-    repo_path: Path = Path("./Bigscity-LibCity")
+    repo_path: Path | None = None
     data_dir: Path = root / "data"
     article_dir: Path = data_dir / "articles"
     article_catalog: Path = article_dir / "catalog.json"
@@ -58,7 +58,7 @@ def build_default_context(paths: AppPaths) -> AgentContext:
 
     mode, label, value, year_start, year_end = resolve_year_filter()
     return AgentContext(
-        repo_path=str(paths.repo_path),
+        repo_path=str(paths.repo_path or ""),
         benchmark_document=benchmark_document,
         article_dir=str(paths.article_dir),
         article_catalog=str(paths.article_catalog),

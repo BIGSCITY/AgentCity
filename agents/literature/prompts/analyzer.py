@@ -57,7 +57,7 @@ Each paper entry should have this structure - DO NOT include "id":
   "pdf_path": "/path/to/saved.pdf",
   "model_name": "GraphWaveNet",
   "notes": "Key observations...",
-  "metrics": "reported values"
+  "metrics": {"METR-LA": {"MAE": 2.34}}
 }
 ```
 
@@ -72,7 +72,7 @@ Each paper entry should have this structure - DO NOT include "id":
 - Do NOT evaluate relevance (that's the evaluator's job)
 - Do NOT skip papers - analyze all assigned papers
 - Report clearly if a PDF is unavailable or unreadable
-- Preserve original paper information accurately
+- Preserve original paper information accurately; use an empty metrics object when unavailable
 - Always read existing catalog.json first before writing to avoid data loss
 - Only catalog papers having repo_urls
 """

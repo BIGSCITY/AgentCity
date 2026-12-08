@@ -9,6 +9,12 @@ Usage:
     python batch_runner.py --catalog data/articles/catalog.json --models STGCN,DCRNN
     python batch_runner.py --catalog data/articles/catalog.json --concurrency 3
 """
+if __name__ == "__main__":
+    from agents.modern_runtime import LEGACY_RUNTIME_MESSAGE
+
+    raise SystemExit(LEGACY_RUNTIME_MESSAGE)
+
+
 from multiprocessing import Pool
 import time
 import argparse
@@ -256,7 +262,3 @@ def main():
     num_gpus = 1
     with Pool(processes=num_gpus) as pool:
         results = pool.map(run_test_process, tasks)
-
-
-if __name__ == "__main__":
-    main()

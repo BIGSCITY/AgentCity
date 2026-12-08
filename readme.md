@@ -1,143 +1,42 @@
 # AgentCity
 
-AgentCity is an LLM Agent-driven automation platform for urban computing research, built on top of the [LibCity](https://github.com/LibCity/Bigscity-LibCity) framework. It leverages AI agents to automate the full lifecycle of traffic prediction research — **literature search, model migration, hyperparameter tuning, and benchmarking** — automatically porting state-of-the-art models from published papers into a unified framework for reproduction and evaluation.
+AgentCity discovers research papers and prepares candidate models for a separate, modern LibCity checkout. The first modernization workflow takes **one existing paper record**, creates a candidate patch, and records validation stages. It does not publish pull requests or schedule runs.
 
-## Key Features
+## Install
 
-- **Literature Search**: Retrieve and organize the latest traffic prediction papers by keywords, year range, and target conferences.
-- **Model Migration**: Migrate open-source model implementations from papers into the LibCity unified framework, generating compatible model code.
-- **Hyperparameter Tuning**: Perform automated hyperparameter search and optimization on migrated models.
-- **Benchmarking**: Run evaluations on standard datasets and produce comparison reports with metrics.
+Use Python 3.11+ and Git in the AgentCity checkout:
 
-## Project Structure
+~~~powershell
+python -m pip install -r requirements.txt
+~~~
 
-```
-AgentCity/
-├── agents/                  # AI agent core modules
-│   ├── core/                #   Orchestrator, pipeline, config
-│   ├── literature/          #   Literature search workflow
-│   ├── migration/           #   Model migration workflow
-│   └── tuning/              #   Hyperparameter tuning workflow
-├── Bigscity-LibCity/        # LibCity framework (models, datasets, configs)
-├── frontend/                # Web frontend (HTML/JS/CSS)
-├── data/                    # Data storage
-├── datasets/                # Datasets
-├── documentation/           # Migration docs and verification reports
-├── repos/                   # External paper source code repositories
-├── server.py                # FastAPI backend server
-├── batch_runner.py          # Batch runner (migration + testing)
-├── batch_migration.py       # Batch migration script
-├── claude_client.py         # Claude API client
-└── requirements.txt         # Python dependencies
-```
+Provide Claude credentials through the process environment or a local, untracked .env. Use ANTHROPIC_API_KEY and, when required, ANTHROPIC_BASE_URL. The optional web literature search adapter uses SERPER_API_KEY; without it the search agent can use WebSearch. Keep credentials out of the paper catalog, repository and run artifacts.
 
-## Installation
+## Generate one candidate patch
 
-### Steps
+Supply a paper JSON object with model_name and repo_url, or a catalog array plus --model. The deployed legacy repo_url, github, and repository_url field names are accepted. For example:
 
-1. Clone the repository:
+~~~powershell
+python -m agents --paper test_flow.json --model STSSDL --libcity-root "D:\LibCity 2.0\LibCity-modernization" --libcity-ref e76d309
+~~~
 
-```bash
-git clone <repository-url>
-cd AgentCity
-```
+Use --task if the paper does not declare the current LibCity task slug; the default is traffic_state_pred. Use --source-ref to pin a paper tag or commit explicitly; otherwise an existing repo_commit/commit field or the paper repository HEAD is resolved to a commit and recorded. An explicitly supplied local --paper-pdf can also be read by the adapter.
 
-2. Install Python dependencies:
+The command clones the selected LibCity commit into a per-run directory. It does not change the base checkout or use the historical embedded Bigscity-LibCity. The migration agent may read the reference code and edit only the candidate's model, data/executor helpers and runtime/example configs; it does not execute code. The default run writes candidate.patch and run.json under data/candidates/<run_id> and leaves model registration, smoke and benchmark pending. A directory lock prevents overlapping runs using the same output root.
 
-```bash
-pip install -r requirements.txt
-```
+Environment defaults: AGENTCITY_LIBCITY_ROOT, AGENTCITY_LIBCITY_REF, AGENTCITY_LIBCITY_PYTHON, AGENTCITY_OUTPUT_DIR, AGENTCITY_DATA_DIR and AGENTCITY_RUNNER_IMAGE. CLI flags override them; when using manual and scheduled entry points later, give both the same output root.
 
-3. Set environment variables:
+## Optional validation for a later acceptance run
 
-```bash
-export ANTHROPIC_BASE_URL="<your-api-base-url>"
-export ANTHROPIC_API_KEY="<your-api-key>"
-```
+Only add --validate when ready to execute candidate code. Supply --data-dir and --runner-image (or the corresponding environment defaults). The image must be a trusted, locally provisioned Linux Docker image with Python and the dependencies of the chosen modern LibCity commit, without publishing credentials. The host's Python does not run the model. --libcity-python identifies the Python executable **inside** the image. Use --gpu-device to pass a device from a GPU-enabled Docker host; the candidate config still controls which device LibCity uses.
 
-Alternatively, you can place these variables in a `.env` file in the project root.
+Validation checks the model registration, runs a one-epoch smoke using **validation only**, then performs the benchmark through LibCity's Python API. Supply --space with a JSON object of dotted config keys and candidate values to use LibCity's validation-selected tuning; --max-trials sets its budget. Only the best trial reaches the test set. The worker does not install paper dependencies, has no network, and gets a read-only candidate and dataset plus a separate writable artifact directory. This first path expects a model that supports training and validation.
 
-If you want to use other models, install [cc-switch](https://github.com/SaladDay/cc-switch-cli) to switch between different model providers.
+Logs and LibCity artifacts are saved under the run's validation directory. A zero exit code alone is not success: actual structured metrics and required files are checked, and downstream stages stay pending if a stage fails. There is no publishing command in this round.
 
-4. Prepare datasets (optional, required for model training and testing):
+## Legacy entry points
 
-Download [LibCity datasets](https://github.com/LibCity/Bigscity-LibCity) and place them under `Bigscity-LibCity/raw_data/`.
-
-## Quick Start
-
-### Start the web server
-
-```bash
-uvicorn server:app --host 0.0.0.0 --port 8000
-```
-
-Then visit `http://localhost:8000` in your browser to access the dashboard.
-
-### Run batch migration and testing
-
-```bash
-python batch_runner.py --catalog test_flow.json
-```
-
-## Usage Guide
-
-### Frontend Usage
-
-After starting the web server, open `http://localhost:8000` in your browser to access the LibCity Agent Dashboard. The frontend provides the following modules:
-
-#### 1. Literature Search
-
-- Enter keywords (e.g., `traffic prediction`, `spatio-temporal`).
-- Select a year range (this year / last year / all / custom range).
-- Filter by target conferences (ICLR, ICML, NeurIPS, KDD, ICDE, etc.).
-- Click search to retrieve matching papers. Results include direct PDF access links.
-
-#### 2. Model Migration
-
-- Select target papers from the literature search results.
-- Trigger a migration task. The agent will automatically:
-  - Clone the paper's source code repository
-  - Analyze model architecture and data flow
-  - Generate LibCity-compatible model code
-  - Register model configurations
-- Migration progress and stage logs are viewable in real time on the dashboard.
-
-#### 3. Hyperparameter Tuning
-
-- Select a migrated model and launch a tuning task.
-- The agent performs automated hyperparameter search and outputs the optimal configuration.
-
-#### 4. Job Management
-
-- The dashboard includes a job queue panel showing all running and completed tasks.
-- Each job displays its label, status, and associated metadata.
-
-### Command-Line Usage
-
-#### Batch Migration and Testing
-
-Use `batch_runner.py` to process papers from a catalog file:
-
-```bash
-python batch_runner.py --catalog test_flow.json --output benchmark_results.csv
-```
-
-#### Batch Migration
-
-Use `batch_migration.py` to run model migration only:
-
-```bash
-python batch_migration.py --catalog migration_flow.json
-```
-
-#### Verify Migration Results
-
-Ensure LibCity datasets have been downloaded to `Bigscity-LibCity/raw_data/`, then run:
-
-```bash
-cd Bigscity-LibCity
-python run_model.py --task traffic_state_pred --model <model_name> --dataset <dataset_name>
-```
+The existing FastAPI dashboard can still be used for local literature work. The old migration/tuning endpoints and batch entry points no longer launch the embedded runtime; use python -m agents instead. The embedded tree and historical benchmark outputs are kept as reference material, not as a training fallback.
 
 ## Publication
 

@@ -11,7 +11,10 @@ from claude_agent_sdk import (
     ResultMessage,
     TextBlock,
     ToolUseBlock,
+    create_sdk_mcp_server,
 )
+
+from agents.modern_runtime import LEGACY_RUNTIME_MESSAGE
 
 from .storage import StageStorage
 from .types import AgentContext, MultiAgentStage, StageDefinition, WorkflowDefinition
@@ -132,12 +135,24 @@ class AgentPipeline:
                 model=agent_def.model,
             )
 
-        # Build options for this stage with lead agent configuration
+        if workflow_name != "literature":
+            raise RuntimeError(LEGACY_RUNTIME_MESSAGE)
+        from claude_client import evaluate_paper_relevance, search_paper
+
+        literature_tools = create_sdk_mcp_server(
+            name="agentcity", tools=[search_paper, evaluate_paper_relevance],
+        )
         options = ClaudeAgentOptions(
-            permission_mode="bypassPermissions",
-            setting_sources=["project"],  # Load pdf skill, ralph-wiggum
+            permission_mode="dontAsk",
+            setting_sources=[],
+            strict_mcp_config=True,
             system_prompt=lead_prompt,
-            allowed_tools=["Task"],  # Lead agent only delegates
+            allowed_tools=[
+                "Agent", "Task", "Read", "Write", "Glob", "WebSearch",
+                "mcp__agentcity__search_paper", "mcp__agentcity__evaluate_paper_relevance",
+            ],
+            disallowed_tools=["Bash", "WebFetch", "Edit", "NotebookEdit"],
+            mcp_servers={"agentcity": literature_tools},
             agents=sdk_agents,
             model=stage.lead_model,
         )
@@ -152,6 +167,8 @@ class AgentPipeline:
 
             # Collect responses from lead agent and subagents
             async for message in client.receive_response():
+                if isinstance(message, ResultMessage) and message.is_error:
+                    raise RuntimeError(f"Literature workflow failed: {message.subtype}")
                 serialized_messages = self._serialize_message(message)
                 stage_messages.extend(serialized_messages)
                 text_sections.extend(

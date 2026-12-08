@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-import json
-from typing import Callable, Dict, Iterable, List, Optional
+from typing import Callable, Dict, Iterable, List
 
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 
 from agents.literature.workflow import get_literature_workflow
-from agents.migration.runtime import clear_active_paper, set_active_paper
-from agents.migration.workflow import get_migration_workflow
-from agents.tuning.workflow import get_tuning_workflow
+from agents.modern_runtime import LEGACY_RUNTIME_MESSAGE
 
 from .config import AppPaths, build_default_context, resolve_year_filter
 from .pipeline import AgentPipeline
@@ -29,26 +26,9 @@ class AgentOrchestrator:
         self._lock = asyncio.Lock()
         self._workflow_registry: Dict[str, WorkflowFactory] = {
             "literature": get_literature_workflow,
-            "migration": get_migration_workflow,
-            "tuning": get_tuning_workflow,
         }
         self._options = ClaudeAgentOptions(
-            allowed_tools=[
-                "Read",
-                "Write",
-                "Edit",
-                "Bash",
-                "Grep",
-                "Glob",
-                "WebSearch",
-                "search_paper",
-                "evaluate_paper_relevance",
-                "catalog_article",
-                "test_migration",
-                "tune_migration_model",
-            ],
-            permission_mode="bypassPermissions",
-            setting_sources=["project"],  # Load skills (pdf) and plugins (ralph-wiggum) from .claude directory
+            tools=[], permission_mode="dontAsk", setting_sources=[], strict_mcp_config=True,
         )
 
     async def run_workflows(
@@ -107,7 +87,7 @@ class AgentOrchestrator:
                 await pipeline.run()
 
     async def run_full_pipeline(self) -> None:
-        await self.run_workflows(["literature", "migration"])
+        raise RuntimeError(LEGACY_RUNTIME_MESSAGE)
 
     async def run_literature(
         self,
@@ -127,90 +107,26 @@ class AgentOrchestrator:
         await self.run_migration_sequence(selected_papers)
 
     async def run_migration_sequence(self, selected_papers: List[dict]) -> None:
-        if not selected_papers:
-            return
-        for index, paper in enumerate(selected_papers):
-            set_active_paper(paper)
-            try:
-                await self.run_workflows(
-                    ["migration"],
-                    selected_papers=[paper],
-                    preserve_stage_log=index > 0,
-                )
-            finally:
-                clear_active_paper()
+        if selected_papers:
+            raise RuntimeError(LEGACY_RUNTIME_MESSAGE)
 
     async def run_tuning(self, selected_papers: List[dict]) -> None:
         await self.run_tuning_sequence(selected_papers)
 
     async def run_tuning_sequence(self, selected_papers: List[dict]) -> None:
-        if not selected_papers:
-            return
-        stage_history = self._load_stage_notes_history()
-        for index, paper in enumerate(selected_papers):
-            preserve_log = bool(stage_history) or index > 0
-            stage_notes = self._select_stage_notes(stage_history, index)
-            set_active_paper(paper)
-            try:
-                await self.run_workflows(
-                    ["tuning"],
-                    selected_papers=[paper],
-                    preserve_stage_log=preserve_log,
-                    stage_notes=stage_notes,
-                )
-            finally:
-                clear_active_paper()
+        if selected_papers:
+            raise RuntimeError(LEGACY_RUNTIME_MESSAGE)
 
     def _materialize_workflows(self, names: Iterable[str]) -> List[WorkflowDefinition]:
         workflows = []
         for name in names:
+            if name in {"migration", "tuning"}:
+                raise RuntimeError(LEGACY_RUNTIME_MESSAGE)
             factory = self._workflow_registry.get(name)
             if not factory:
                 raise ValueError(f"Unknown workflow requested: {name}")
             workflows.append(factory())
         return workflows
-
-    def _load_existing_stage_notes(self) -> Dict[str, str]:
-        """Load the latest persisted stage summaries to seed follow-up workflows."""
-
-        history = self._load_stage_notes_history()
-        return {key: values[-1] for key, values in history.items() if values}
-
-    def _load_stage_notes_history(self) -> Dict[str, List[str]]:
-        """Return a chronological list of summaries per stage key."""
-
-        try:
-            payload = json.loads(self.paths.stage_log.read_text(encoding="utf-8"))
-        except (FileNotFoundError, json.JSONDecodeError):
-            return {}
-        stages = payload.get("stages") if isinstance(payload, dict) else []
-        if not isinstance(stages, list):
-            return {}
-        history: Dict[str, List[str]] = {}
-        for entry in stages:
-            key = entry.get("key")
-            summary = entry.get("summary")
-            if not key or not isinstance(summary, str):
-                continue
-            cleaned = summary.strip()
-            if not cleaned:
-                continue
-            history.setdefault(key, []).append(cleaned)
-        return history
-
-    @staticmethod
-    def _select_stage_notes(history: Dict[str, List[str]], index: int) -> Dict[str, str]:
-        """Pick the stage summaries aligned to the paper index when available."""
-
-        notes: Dict[str, str] = {}
-        for key, summaries in history.items():
-            if not summaries:
-                continue
-            if 0 <= index < len(summaries):
-                notes[key] = summaries[index]
-            else:
-                notes[key] = summaries[-1]
-        return notes
 
 
 __all__ = ["AgentOrchestrator"]

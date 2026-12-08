@@ -30,7 +30,7 @@ def build_literature_agents(context: AgentContext) -> Dict[str, AgentDefinition]
                 "papers from arXiv and other sources. Returns raw paper metadata "
                 "(title, abstract, arxiv_id, URLs) without evaluating relevance."
             ),
-            tools=["WebSearch", "search_paper"],
+            tools=["WebSearch", "mcp__agentcity__search_paper"],
             prompt=SEARCHER_SYSTEM_PROMPT,
             model="haiku",
         ),
@@ -52,7 +52,7 @@ def build_literature_agents(context: AgentContext) -> Dict[str, AgentDefinition]
                 "Scores papers on a 0-10 scale with reasoning. Considers method novelty, "
                 "dataset relevance, and reproducibility (code availability)."
             ),
-            tools=["Read", "evaluate_paper_relevance"],
+            tools=["Read", "mcp__agentcity__evaluate_paper_relevance"],
             prompt=EVALUATOR_SYSTEM_PROMPT,
             model="sonnet",
         ),
