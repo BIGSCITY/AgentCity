@@ -1,0 +1,77 @@
+name: AgentCity monthly research
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 2 1 * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agentcity-monthly
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    if: vars.AGENTCITY_MONTHLY_ENABLED == 'true'
+    runs-on: [self-hosted, linux, agentcity]
+    outputs:
+      summary: ${{ steps.monthly.outputs.summary }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Update papers and evaluate candidates
+        id: monthly
+        env:
+          AGENTCITY_LLM_API_KEY: ${{ secrets.AGENTCITY_LLM_API_KEY }}
+          AGENTCITY_LLM_BASE_URL: ${{ vars.AGENTCITY_LLM_BASE_URL }}
+          AGENTCITY_LLM_MODEL: ${{ vars.AGENTCITY_LLM_MODEL }}
+          AGENTCITY_LIBCITY_ROOT: ${{ vars.AGENTCITY_LIBCITY_ROOT }}
+          AGENTCITY_LIBCITY_REF: ${{ vars.AGENTCITY_LIBCITY_REF }}
+          AGENTCITY_OUTPUT_DIR: ${{ vars.AGENTCITY_OUTPUT_DIR }}
+          AGENTCITY_DATA_DIR: ${{ vars.AGENTCITY_DATA_DIR }}
+          AGENTCITY_RUNNER_IMAGE: ${{ vars.AGENTCITY_RUNNER_IMAGE }}
+          AGENTCITY_DATA_VERSION: ${{ vars.AGENTCITY_DATA_VERSION }}
+          AGENTCITY_CANDIDATE_LIMIT: ${{ vars.AGENTCITY_CANDIDATE_LIMIT }}
+          AGENTCITY_PYTHON: ${{ vars.AGENTCITY_PYTHON }}
+        run: |
+          : "${AGENTCITY_OUTPUT_DIR:?Set the persistent output directory}"
+          : "${AGENTCITY_DATA_VERSION:?Set the dataset version}"
+          : "${AGENTCITY_LIBCITY_REF:?Set the receiving LibCity revision}"
+          summary="$AGENTCITY_OUTPUT_DIR/monthly-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+          "${AGENTCITY_PYTHON:-python}" -m agents monthly --sources examples/paper-sources.json \
+            --validate --data-version "$AGENTCITY_DATA_VERSION" --limit "${AGENTCITY_CANDIDATE_LIMIT:-1}" \
+            --summary "$summary"
+          printf 'summary=%s\n' "$summary" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: evaluate
+    if: vars.AGENTCITY_PUBLISH_ENABLED == 'true'
+    runs-on: [self-hosted, linux, agentcity]
+    environment: agentcity-publish
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/create-github-app-token@v2
+        id: app
+        with:
+          app-id: ${{ vars.AGENTCITY_GITHUB_APP_ID }}
+          private-key: ${{ secrets.AGENTCITY_GITHUB_APP_PRIVATE_KEY }}
+          owner: ${{ vars.AGENTCITY_TARGET_OWNER }}
+          repositories: ${{ vars.AGENTCITY_TARGET_REPO }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Create or update Draft PRs
+        env:
+          AGENTCITY_GITHUB_TOKEN: ${{ steps.app.outputs.token }}
+          AGENTCITY_TARGET_OWNER: ${{ vars.AGENTCITY_TARGET_OWNER }}
+          AGENTCITY_TARGET_REPO: ${{ vars.AGENTCITY_TARGET_REPO }}
+          AGENTCITY_TARGET_BASE: ${{ vars.AGENTCITY_TARGET_BASE }}
+          AGENTCITY_PYTHON: ${{ vars.AGENTCITY_PYTHON }}
+          SUMMARY: ${{ needs.evaluate.outputs.summary }}
+        run: |
+          "${AGENTCITY_PYTHON:-python}" -m agents publish --summary "$SUMMARY" \
+            --repository "$AGENTCITY_TARGET_OWNER/$AGENTCITY_TARGET_REPO" --base "$AGENTCITY_TARGET_BASE"

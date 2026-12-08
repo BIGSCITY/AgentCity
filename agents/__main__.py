@@ -316,7 +316,24 @@ def evaluate(args, settings: LibCitySettings, report: RunRecord) -> None:
 def maintenance_command(argv: list[str]) -> int:
     command, *options = argv
     parser = argparse.ArgumentParser(prog=f"python -m agents {command}")
-    if command == "discover":
+    if command == "publish":
+        from agents.publication import publish
+
+        selection = parser.add_mutually_exclusive_group(required=True)
+        selection.add_argument("--run", type=Path)
+        selection.add_argument("--summary", type=Path, help="Use the evaluated runs in a monthly summary")
+        parser.add_argument("--repository", required=True, help="GitHub OWNER/REPOSITORY")
+        parser.add_argument("--base", required=True, help="Receiving LibCity branch")
+        parser.add_argument("--preview", action="store_true", help="Save the proposed Draft PR locally")
+        args = parser.parse_args(options)
+        if args.run:
+            result = publish(args.run, args.repository, args.base, preview=args.preview)
+        else:
+            result = {"items": [
+                publish(Path(run), args.repository, args.base, preview=args.preview)
+                for run in read_object(args.summary)["ready"]
+            ]}
+    elif command == "discover":
         from agents.literature.discovery import discover
 
         parser.add_argument("--sources", type=Path, required=True)
@@ -349,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
     load_dotenv(AGENTCITY_ROOT / ".env")
     argv = sys.argv[1:] if argv is None else argv
     try:
-        if argv and argv[0] in {"discover", "monthly"}:
+        if argv and argv[0] in {"discover", "monthly", "publish"}:
             return maintenance_command(argv)
         execute(arguments(argv))
     except KeyboardInterrupt:
