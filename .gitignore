@@ -8,3 +8,5 @@ cache/
 /.claude/
 /batch_logs/
 /datasets/
+# Local credentials
+/.env

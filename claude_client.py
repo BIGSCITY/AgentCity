@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import re
 import subprocess
 from datetime import datetime
@@ -192,6 +193,12 @@ def _fetch_arxiv_metadata(arxiv_id: str) -> Dict[str, Any] | None:
 )
 async def search_paper(args):
     """Search for papers and return detailed metadata."""
+    api_key = os.getenv("SERPER_API_KEY", "").strip()
+    if not api_key:
+        return {
+            "is_error": True,
+            "content": [{"type": "text", "text": "SERPER_API_KEY not configured. Use WebSearch instead."}],
+        }
     url = "https://google.serper.dev/search"
     query = args.get("query")
     num = args.get("num", 10)
@@ -217,7 +224,7 @@ async def search_paper(args):
     })
 
     headers = {
-        'X-API-KEY': "1163e00449dce84869048401eccca059865553ff",
+        'X-API-KEY': api_key,
         'Content-Type': 'application/json'
     }
 
@@ -226,7 +233,7 @@ async def search_paper(args):
 
     for _ in range(3):
         try:
-            response = requests.request("POST", url, headers=headers, data=payload)
+            response = requests.post(url, headers=headers, data=payload, timeout=20, allow_redirects=False)
             if response.status_code == 200:
                 results = json.loads(response.text)
                 for paper in results.get('organic', []):
@@ -251,7 +258,7 @@ async def search_paper(args):
                             })
                 break
         except Exception as exc:
-            warnings.warn(f"search_paper failed: {exc}")
+            warnings.warn(f"search_paper request failed ({type(exc).__name__}).")
             continue
 
     if not papers:
